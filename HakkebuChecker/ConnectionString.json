@@ -1,0 +1,6 @@
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Server=192.168.4.2\\SQLEXPRESS;Database=HakkebuHeartBeat;User Id=hakkebu;Password=skrimskrom;Encrypt=False",
+    "DefaultConnectionSnow": "Server=192.168.4.2\\SQLEXPRESS;Database=Snowdata;User Id=SnowData;Password=SnyData0!.;Encrypt=False"
+  }
+}
