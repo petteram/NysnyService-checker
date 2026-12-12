@@ -29,7 +29,7 @@ namespace HakkebuChecker
 
             System.Timers.Timer timer = new System.Timers.Timer();
             timer.Elapsed += new ElapsedEventHandler(OnElapsedTime);
-            timer.Interval = 900000; //number in milisecinds900000
+            timer.Interval = 9000; //number in milisecinds900000
             timer.Enabled = true;
 
             System.Globalization.CultureInfo customCulture = (System.Globalization.CultureInfo)System.Threading.Thread.CurrentThread.CurrentCulture.Clone();
@@ -58,7 +58,8 @@ namespace HakkebuChecker
             StartMQTTcomm();
 
 
-
+            Sensors = new List<Sensor>();//reinitilize the sensors list
+            GetSensors();
 
         }
         public bool CheckRowCount()
@@ -79,6 +80,7 @@ namespace HakkebuChecker
                 return count < 1400;
             }
         }
+
 
         private void OnElapsedTime(object source, ElapsedEventArgs e)
         {   //check if Hakkebu has created reccord in db
@@ -150,6 +152,86 @@ namespace HakkebuChecker
 
             #endregion
 
+
+            Sensors = new List<Sensor>();//reinitilize the sensors list
+            GetSensors();
+
+            foreach (Sensor sensor in Sensors)
+            {
+                string queryGetsensorsString = "SELECT TOP(1) [inserttime]     ,[actualreading]      ,[locationid]      FROM[Snowdata].[dbo].[nextreadingactual]      where locationid = " + sensor.LocationId.ToString()+ " order by inserttime desc";
+                DateTime expectedtime = DateTime.Now;
+                DateTime lastsenttime = DateTime.Now;
+                using (SqlConnection connection = new SqlConnection(ConnectionStringSnow))
+                {
+                    SqlCommand command = new SqlCommand(queryGetsensorsString, connection);
+                    //command.Parameters.AddWithValue("@tPatSName", "Your-Parm-Value");
+                    connection.Open();
+                    SqlDataReader reader = command.ExecuteReader();
+                    try
+                    {
+
+                        while (reader.Read())
+                        {
+                           
+                            int ord =99;
+                         
+                            
+
+                            ord = reader.GetOrdinal("actualreading");
+                            expectedtime = reader.GetDateTime(ord);                          
+
+                        }
+                    }
+                    finally
+                    {
+                        // Always call Close when done reading.
+                        reader.Close();
+                    }
+                    connection.Close();
+                }
+
+
+                string queryGetlastsent = "SELECT TOP (1) [locationid],[timeemailsent] FROM [Snowdata].[dbo].[sensoremailalert]  where locationid = " + sensor.LocationId.ToString() + " order by timeemailsent desc";
+
+                using (SqlConnection connection = new SqlConnection(ConnectionStringSnow))
+                {
+                    SqlCommand command = new SqlCommand(queryGetlastsent, connection);
+                    //command.Parameters.AddWithValue("@tPatSName", "Your-Parm-Value");
+                    connection.Open();
+                    SqlDataReader reader = command.ExecuteReader();
+                    try
+                    {
+
+                        while (reader.Read())
+                        {
+
+                            int ord = 99;
+
+                            
+
+                            ord = reader.GetOrdinal("timeemailsent");
+                            lastsenttime = reader.GetDateTime(ord);
+
+                        }
+                    }
+                    finally
+                    {
+                        // Always call Close when done reading.
+                        reader.Close();
+                    }
+                    connection.Close();
+                }
+
+
+                DateTime now= DateTime.Now;
+                if(lastsenttime<sensor.LastData && sensor.Active && now > expectedtime)
+                {
+                    SendMail("Sensor "+sensor.LocationName+" har ikke rapportert!", "Sensor ikke rapportert!");
+                    string insert = "INSERT INTO [dbo].[sensoremailalert]   ([locationid]  ,[timeemailsent]) VALUES  (" + sensor.LocationId.ToString() + ",GETDATE())";
+                    InsertToSql(insert, ConnectionStringSnow);
+                }
+
+            }
 
             if (!IsServiceRunning("NysnyMWTTBath"))
             {
@@ -239,9 +321,9 @@ namespace HakkebuChecker
             }
         }
 
-        void InsertToSql(string sqlquery)
+        void InsertToSql(string sqlquery, string connectionString = null)
         {
-            using (SqlConnection connection = new SqlConnection(ConnectionString))
+            using (SqlConnection connection = new SqlConnection(connectionString ?? ConnectionString))
             {
 
                 SqlCommand command = new SqlCommand(); //inserteqdat, connection
@@ -351,6 +433,60 @@ namespace HakkebuChecker
             }
         }
 
+
+
+
+
+        public void GetSensors()
+        {
+            string queryGetsensorsString = "SELECT   sensors.locationid, sensors.location, sensors.Active,  MAX(data_1.time) AS lasttime FROM     sensors INNER JOIN data AS data_1 ON sensors.locationid = data_1.locationid GROUP BY sensors.locationid, sensors.location, sensors.Active ";
+
+
+
+            using (SqlConnection connection = new SqlConnection(ConnectionStringSnow))
+            {
+                SqlCommand command = new SqlCommand(queryGetsensorsString, connection);
+                //command.Parameters.AddWithValue("@tPatSName", "Your-Parm-Value");
+                connection.Open();
+                SqlDataReader reader = command.ExecuteReader();
+                try
+                {
+
+                    while (reader.Read())
+                    {
+                        // string b1 = reader["BattId1"]?.ToString()??"0";
+                        //string b2 = reader["BattId2"]?.ToString() ?? "0";
+
+                        int ord = reader.GetOrdinal("locationid");
+                        int id = 0;
+                        if (!reader.IsDBNull(ord)) id = reader.GetInt16(ord);
+                        //  if (Int32.TryParse(reader["locationid"].ToString(), out id)) ;
+                        DateTime lastread=DateTime.Now;
+                       
+                        ord = reader.GetOrdinal("lasttime");
+                        lastread = reader.GetDateTime(ord);
+
+
+                        bool active = false;
+                        int activeint = 0;
+                        ord = reader.GetOrdinal("Active");
+                        if (!reader.IsDBNull(ord)) activeint = reader.GetInt16(ord);
+                        if (activeint == 1) active = true;
+                        else active = false;      
+                        Sensors.Add(new Sensor(id, reader["location"]?.ToString() ?? "", lastread, active));
+                        
+                    }
+                }
+                finally
+                {
+                    // Always call Close when done reading.
+                    reader.Close();
+                }
+                connection.Close();
+            }
+        
+        }
+
         DateTime LastMessage { get;set; }=DateTime.Now;
         private MqttClient mqttClient2 { get; set; }
         //internal string ConnectionString = "Server=NYSNYSVR1\\SQLEXPRESS;Database=HakkebuHeartBeat;User Id=Hakkebu;Password=skrimskrom;Encrypt=False";
@@ -358,5 +494,6 @@ namespace HakkebuChecker
 
         internal string ConnectionString { get; set; }
         internal string ConnectionStringSnow { get; set; }
+        public List<Sensor> Sensors { get; set; }
     }
 }
